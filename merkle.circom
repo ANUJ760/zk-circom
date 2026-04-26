@@ -8,17 +8,21 @@ template MerkleTree(level) {
     signal input pathIndices[level]; // pathIndices is an array of 0s and 1s indicating whether the current node is a left child (0) or a right child (1)
     signal input root; // The root of the Merkle tree that we want to compare against
 
-    signal hash;
+    signal hashes[level + 1];
+    component poseidon[level];
 
-    hash <== leaf; // Start with the leaf node
+    hashes[0] <== leaf; // Start with the leaf node
 
     for (var i = 0; i < level; i++){
-        component poseidon = Poseidon(2); // Create a Poseidon hash component that takes 2 inputs
+        poseidon[i] = Poseidon(2); // Create a Poseidon hash component that takes 2 inputs
 
-        poseidon.inputs[0] <== pathIndices[i] * pathElements[i] + (1 - pathIndices[i]) * hash;
-        poseidon.inputs[1] <== pathIndices[i] * hash + (1 - pathIndices[i]) * pathElements[i]; // Depending on the path index, we either hash the current hash with the path element or the path element with the current hash
-        hash <== poseidon.output; // Update the hash to be the output of the Poseidon hash for the next iteration
+        pathIndices[i] * (pathIndices[i] - 1) === 0; // Ensure that pathIndices[i] is either 0 or 1
+        poseidon[i].inputs[0] <== hashes[i] + pathIndices[i] * (pathElements[i] - hashes[i]);
+        poseidon[i].inputs[1] <== pathElements[i] + pathIndices[i] * (hashes[i] - pathElements[i]); // Depending on the path index, we either hash the current hash with the path element or the path element with the current hash
+        hashes[i + 1] <== poseidon[i].out; // Update the hash to be the output of the Poseidon hash for the next iteration
     }
 
-    hash === root; // Finally, we assert that the computed hash (which should be the root) is equal to the input root
+    hashes[level] === root; // Finally, we assert that the computed hash (which should be the root) is equal to the input root
 }
+
+component  main = MerkleTree(3); // Example with a Merkle tree of height 3 (8 leaves)

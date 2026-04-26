@@ -11,12 +11,13 @@ async function main() {
 
     const h1 = hash(leaf, 6);
     const h2 = hash(7, 8);
-    const root = hash(h1, h2);
+    const h3 = hash(h1, h2);
+    const root = hash(h3, 0);
 
     const input = {
-        leaf: leaf,
-        pathElements: [6, h2, 0],
-        pathIndices: [0, 0, 0],
+        leaf: leaf.toString(),
+        pathElements: ["6", h2, "0"],
+        pathIndices: ["0", "0", "0"],
         root: root
     };
 
