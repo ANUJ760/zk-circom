@@ -158,6 +158,114 @@ pathIndices[i] * (pathIndices[i] - 1) === 0;
 
 5. Enforce that the final computed hash equals `root`.
 
+### Merkle Hashing Logic Inside The Loop
+
+At every level of the Merkle tree, the circuit has two values:
+
+| Value | Meaning |
+| --- | --- |
+| `hashes[i]` | The current hash being carried upward. At level `0`, this is the leaf. |
+| `pathElements[i]` | The sibling node beside the current hash at this level. |
+
+To compute the next parent hash, the circuit must know which side the current
+hash is on:
+
+| `pathIndices[i]` | Meaning | Parent hash input order |
+| --- | --- | --- |
+| `0` | Current hash is the left child. | `Poseidon(currentHash, sibling)` |
+| `1` | Current hash is the right child. | `Poseidon(sibling, currentHash)` |
+
+This line enforces that the path index is only `0` or `1`:
+
+```circom
+pathIndices[i] * (pathIndices[i] - 1) === 0;
+```
+
+Why it works:
+
+| Value | Result |
+| --- | --- |
+| `pathIndices[i] = 0` | `0 * -1 = 0`, valid. |
+| `pathIndices[i] = 1` | `1 * 0 = 0`, valid. |
+| Any other value | Product is not `0`, invalid. |
+
+The next two lines choose the correct Poseidon input order:
+
+```circom
+poseidon[i].inputs[0] <== hashes[i] + pathIndices[i] * (pathElements[i] - hashes[i]);
+poseidon[i].inputs[1] <== pathElements[i] + pathIndices[i] * (hashes[i] - pathElements[i]);
+```
+
+These are mux expressions. A mux means "choose one of two values based on a
+selector." Here, `pathIndices[i]` is the selector.
+
+If `pathIndices[i] = 0`, the first input becomes:
+
+```text
+hashes[i] + 0 * (pathElements[i] - hashes[i])
+= hashes[i]
+```
+
+and the second input becomes:
+
+```text
+pathElements[i] + 0 * (hashes[i] - pathElements[i])
+= pathElements[i]
+```
+
+So the circuit computes:
+
+```text
+Poseidon(hashes[i], pathElements[i])
+```
+
+If `pathIndices[i] = 1`, the first input becomes:
+
+```text
+hashes[i] + 1 * (pathElements[i] - hashes[i])
+= pathElements[i]
+```
+
+and the second input becomes:
+
+```text
+pathElements[i] + 1 * (hashes[i] - pathElements[i])
+= hashes[i]
+```
+
+So the circuit computes:
+
+```text
+Poseidon(pathElements[i], hashes[i])
+```
+
+Finally, this line stores the parent hash for the next loop iteration:
+
+```circom
+hashes[i + 1] <== poseidon[i].out;
+```
+
+For `MerkleTree(3)`, the chain looks like this:
+
+```text
+hashes[0] = leaf
+hashes[1] = hash leaf with pathElements[0]
+hashes[2] = hash hashes[1] with pathElements[1]
+hashes[3] = hash hashes[2] with pathElements[2]
+```
+
+After the loop, the circuit checks:
+
+```circom
+hashes[level] === root;
+```
+
+For `level = 3`, this means:
+
+```text
+hashes[3] must equal root
+```
+
 In the current circuit all inputs, including `root`, are private because they
 are declared as `signal input`, and there are no public outputs. If you want the
 Merkle root to be public, instantiate main like this:
@@ -421,7 +529,7 @@ It does not reveal that `a = 3` and `b = 7`.
 Run commands from the project root:
 
 ```bash
-cd /home/anuj/circom/zk-first-project
+cd zk-first-project
 ```
 
 ### 1. Compile the Circuit
@@ -721,16 +829,16 @@ The Merkle circuit imports Poseidon from `circomlib`:
 include "circomlib/circuits/poseidon.circom";
 ```
 
-On this machine, `circomlib` is installed at:
+After running `npm install`, `circomlib` is installed at:
 
 ```text
-/home/anuj/node_modules
+node_modules
 ```
 
 So compile with the `-l` include path:
 
 ```bash
-circom merkle.circom --r1cs --wasm --sym -l /home/anuj/node_modules
+circom merkle.circom --r1cs --wasm --sym -l node_modules
 ```
 
 What it does:
@@ -741,9 +849,9 @@ What it does:
 | `--r1cs` | Emits `merkle.r1cs`. |
 | `--wasm` | Emits `merkle_js/merkle.wasm` and witness helper scripts. |
 | `--sym` | Emits `merkle.sym`. |
-| `-l /home/anuj/node_modules` | Tells Circom where to find `circomlib/circuits/poseidon.circom`. |
+| `-l node_modules` | Tells Circom where to find `circomlib/circuits/poseidon.circom`. |
 
-Without `-l /home/anuj/node_modules`, Circom reports:
+Without `-l node_modules`, Circom reports:
 
 ```text
 The file circomlib/circuits/poseidon.circom to be included has not been found
@@ -839,7 +947,7 @@ The eight private inputs are:
 Use this sequence after editing `merkle.circom` or `generateInput.js`:
 
 ```bash
-circom merkle.circom --r1cs --wasm --sym -l /home/anuj/node_modules
+circom merkle.circom --r1cs --wasm --sym -l node_modules
 node generateInput.js > input.json
 node merkle_js/generate_witness.js merkle_js/merkle.wasm input.json merkle_witness.wtns
 snarkjs wtns check merkle.r1cs merkle_witness.wtns
@@ -989,7 +1097,7 @@ The file circomlib/circuits/poseidon.circom to be included has not been found
 use the include path:
 
 ```bash
-circom merkle.circom --r1cs --wasm --sym -l /home/anuj/node_modules
+circom merkle.circom --r1cs --wasm --sym -l node_modules
 ```
 
 ### Component declared inside loop

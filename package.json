@@ -1,0 +1,17 @@
+{
+  "name": "zk-first-project",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Learning log for Circom and snarkjs circuits.",
+  "scripts": {
+    "input:merkle": "node generateInput.js > input.json",
+    "compile:merkle": "circom merkle.circom --r1cs --wasm --sym -l node_modules",
+    "witness:merkle": "node merkle_js/generate_witness.js merkle_js/merkle.wasm input.json merkle_witness.wtns",
+    "check:merkle": "snarkjs wtns check merkle.r1cs merkle_witness.wtns",
+    "compile:multiplier": "circom multiplier.circom --r1cs --wasm --sym"
+  },
+  "dependencies": {
+    "circomlib": "^2.0.5",
+    "circomlibjs": "^0.1.7"
+  }
+}

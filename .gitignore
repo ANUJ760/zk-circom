@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Circom compiler output
+*_js/
+*.r1cs
+*.sym
+
+# Witnesses
+*.wtns
+witness.json
+*.witness.json
+
+# Trusted setup and proving artifacts
+*.ptau
+*.zkey
+proof.json
+public.json
+verification_key.json
+*_proof.json
+*_public.json
+*_verification_key.json
+
+# Local/editor noise
+.DS_Store
+.codex
