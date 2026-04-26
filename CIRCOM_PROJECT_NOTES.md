@@ -22,6 +22,12 @@ numbers `a` and `b` whose product is `c`.
 | `verification_key.json` | Verification key exported from `circuit.zkey`. |
 | `proof.json` | Generated Groth16 proof. |
 | `public.json` | Public signals generated with the proof. In this project it contains the output `c`. |
+| `merkle.circom` | Merkle inclusion circuit using Poseidon hashing from `circomlib`. |
+| `generateInput.js` | Generates Merkle proof inputs using `circomlibjs`. |
+| `merkle.r1cs` | Compiled R1CS for `merkle.circom`. |
+| `merkle.sym` | Symbol file for the Merkle circuit. |
+| `merkle_js/merkle.wasm` | WASM witness calculator for the Merkle circuit. |
+| `merkle_witness.wtns` | Witness generated for the Merkle circuit. |
 
 ## Tool Versions Seen Locally
 
@@ -42,6 +48,13 @@ snarkjs --version
 This currently reports `snarkjs@0.7.6`, then prints the command help.
 
 ## Current Circuit Source
+
+This project now contains two circuits:
+
+1. `multiplier.circom`, a simple multiplication example.
+2. `merkle.circom`, a Merkle tree inclusion proof example.
+
+## Multiplier Circuit Source
 
 `multiplier.circom` currently contains:
 
@@ -88,6 +101,72 @@ change. Also, `input.json` must then use `c_input`, not `c`:
   "c_input": 21
 }
 ```
+
+## Merkle Circuit Source
+
+`merkle.circom` proves that a private `leaf` belongs to a Merkle tree with a
+given `root`. It uses Poseidon hashes from `circomlib`.
+
+The top-level component is:
+
+```circom
+component main = MerkleTree(3);
+```
+
+That means the circuit expects a Merkle path with exactly three sibling
+elements and three path indices:
+
+```json
+{
+  "leaf": "5",
+  "pathElements": ["...", "...", "..."],
+  "pathIndices": ["0", "0", "0"],
+  "root": "..."
+}
+```
+
+The main logic is:
+
+```circom
+signal hashes[level + 1];
+component poseidon[level];
+
+hashes[0] <== leaf;
+
+for (var i = 0; i < level; i++) {
+    poseidon[i] = Poseidon(2);
+
+    pathIndices[i] * (pathIndices[i] - 1) === 0;
+    poseidon[i].inputs[0] <== hashes[i] + pathIndices[i] * (pathElements[i] - hashes[i]);
+    poseidon[i].inputs[1] <== pathElements[i] + pathIndices[i] * (hashes[i] - pathElements[i]);
+    hashes[i + 1] <== poseidon[i].out;
+}
+
+hashes[level] === root;
+```
+
+Semantic meaning:
+
+1. Start with the private `leaf`.
+2. For each level, hash the current value with the sibling path element.
+3. Use `pathIndices[i]` to decide whether the current hash goes left or right.
+4. Enforce that every `pathIndices[i]` is boolean with:
+
+```circom
+pathIndices[i] * (pathIndices[i] - 1) === 0;
+```
+
+5. Enforce that the final computed hash equals `root`.
+
+In the current circuit all inputs, including `root`, are private because they
+are declared as `signal input`, and there are no public outputs. If you want the
+Merkle root to be public, instantiate main like this:
+
+```circom
+component main { public [root] } = MerkleTree(3);
+```
+
+or expose it through an output signal depending on the exact proof design.
 
 ## Circom Syntax Notes
 
@@ -163,6 +242,60 @@ checking will fail because `3 * 7 != 22`.
 
 Circom needs a `main` component as the circuit entry point. This instantiates
 the `Multiplier` template as the top-level circuit.
+
+### Component Arrays
+
+Circom components cannot be declared inside a dynamic loop body like this:
+
+```circom
+for (var i = 0; i < level; i++) {
+    component poseidon = Poseidon(2);
+}
+```
+
+That causes:
+
+```text
+error[T2011]: Signal, bus or component declaration inside While scope
+```
+
+Instead, declare the component array in the template's main scope:
+
+```circom
+component poseidon[level];
+```
+
+Then instantiate each component inside the loop:
+
+```circom
+for (var i = 0; i < level; i++) {
+    poseidon[i] = Poseidon(2);
+}
+```
+
+### Quadratic Constraint Limit
+
+Circom constraints must compile to R1CS, so each constraint must be quadratic at
+most. This kind of expression can fail:
+
+```circom
+poseidon[i].inputs[0] <== pathIndices[i] * pathElements[i] + (1 - pathIndices[i]) * hashes[i];
+```
+
+It has multiple signal multiplications mixed in one assignment. Circom reports:
+
+```text
+error[T3001]: Non quadratic constraints are not allowed!
+```
+
+A safer mux form is:
+
+```circom
+poseidon[i].inputs[0] <== hashes[i] + pathIndices[i] * (pathElements[i] - hashes[i]);
+poseidon[i].inputs[1] <== pathElements[i] + pathIndices[i] * (hashes[i] - pathElements[i]);
+```
+
+Each assignment has only one signal multiplication.
 
 ## Semantic Notes
 
@@ -580,6 +713,153 @@ OK!
 That means the proof is valid for the public signal in `public.json` and the
 verification key in `verification_key.json`.
 
+## Merkle Circuit Command Flow
+
+The Merkle circuit imports Poseidon from `circomlib`:
+
+```circom
+include "circomlib/circuits/poseidon.circom";
+```
+
+On this machine, `circomlib` is installed at:
+
+```text
+/home/anuj/node_modules
+```
+
+So compile with the `-l` include path:
+
+```bash
+circom merkle.circom --r1cs --wasm --sym -l /home/anuj/node_modules
+```
+
+What it does:
+
+| Part | Use |
+| --- | --- |
+| `merkle.circom` | Source circuit to compile. |
+| `--r1cs` | Emits `merkle.r1cs`. |
+| `--wasm` | Emits `merkle_js/merkle.wasm` and witness helper scripts. |
+| `--sym` | Emits `merkle.sym`. |
+| `-l /home/anuj/node_modules` | Tells Circom where to find `circomlib/circuits/poseidon.circom`. |
+
+Without `-l /home/anuj/node_modules`, Circom reports:
+
+```text
+The file circomlib/circuits/poseidon.circom to be included has not been found
+```
+
+Generate Merkle input:
+
+```bash
+node generateInput.js > input.json
+```
+
+`generateInput.js` uses `circomlibjs` to compute Poseidon hashes in JavaScript.
+For `MerkleTree(3)`, it computes:
+
+```text
+h1 = hash(leaf, 6)
+h2 = hash(7, 8)
+h3 = hash(h1, h2)
+root = hash(h3, 0)
+```
+
+and writes:
+
+```json
+{
+  "leaf": "5",
+  "pathElements": [
+    "6",
+    "19419916100242727769718322657520778503680617689214632373938093157277816551712",
+    "0"
+  ],
+  "pathIndices": [
+    "0",
+    "0",
+    "0"
+  ],
+  "root": "8197926224142919602134672469741128919725388584136883794177673210740704854109"
+}
+```
+
+Notice that the generated values are strings. Keep array values consistently
+typed. Mixing numbers and strings inside `pathElements` can cause:
+
+```text
+Error: Types are not the same in the key pathElements
+```
+
+Generate the Merkle witness:
+
+```bash
+node merkle_js/generate_witness.js merkle_js/merkle.wasm input.json merkle_witness.wtns
+```
+
+Check the Merkle witness:
+
+```bash
+snarkjs wtns check merkle.r1cs merkle_witness.wtns
+```
+
+The current fixed circuit and generated input pass with:
+
+```text
+WITNESS IS CORRECT
+```
+
+Inspect Merkle R1CS info:
+
+```bash
+snarkjs r1cs info merkle.r1cs
+```
+
+The current Merkle circuit compiles to:
+
+```text
+private inputs: 8
+constraints: 1560
+wires: 1565
+```
+
+The eight private inputs are:
+
+1. `leaf`
+2. `pathElements[0]`
+3. `pathElements[1]`
+4. `pathElements[2]`
+5. `pathIndices[0]`
+6. `pathIndices[1]`
+7. `pathIndices[2]`
+8. `root`
+
+## Merkle One-Shot Rebuild Sequence
+
+Use this sequence after editing `merkle.circom` or `generateInput.js`:
+
+```bash
+circom merkle.circom --r1cs --wasm --sym -l /home/anuj/node_modules
+node generateInput.js > input.json
+node merkle_js/generate_witness.js merkle_js/merkle.wasm input.json merkle_witness.wtns
+snarkjs wtns check merkle.r1cs merkle_witness.wtns
+```
+
+To create a Groth16 proof for the Merkle circuit, the zkey must be generated
+from `merkle.r1cs`, not `multiplier.r1cs`:
+
+```bash
+snarkjs groth16 setup merkle.r1cs pot12_final.ptau merkle_0000.zkey
+snarkjs zkey contribute merkle_0000.zkey merkle.zkey --name="1st Contributor" -v
+snarkjs zkey verify merkle.r1cs pot12_final.ptau merkle.zkey
+snarkjs zkey export verificationkey merkle.zkey merkle_verification_key.json
+snarkjs groth16 prove merkle.zkey merkle_witness.wtns merkle_proof.json merkle_public.json
+snarkjs groth16 verify merkle_verification_key.json merkle_public.json merkle_proof.json
+```
+
+Because the current Merkle circuit has no public inputs or outputs,
+`merkle_public.json` will be empty unless you make `root` public.
+
 ## One-Shot Rebuild Sequence
 
 If you edit `multiplier.circom`, regenerate the dependent artifacts:
@@ -698,6 +978,66 @@ Check these in order:
 4. The witness was generated from the same WASM/R1CS circuit.
 5. The input values satisfy the circuit constraints.
 
+### Circomlib include not found
+
+If compiling `merkle.circom` fails with:
+
+```text
+The file circomlib/circuits/poseidon.circom to be included has not been found
+```
+
+use the include path:
+
+```bash
+circom merkle.circom --r1cs --wasm --sym -l /home/anuj/node_modules
+```
+
+### Component declared inside loop
+
+If Circom reports:
+
+```text
+error[T2011]: Signal, bus or component declaration inside While scope
+```
+
+move component declarations outside the loop into the template scope, usually as
+an array:
+
+```circom
+component poseidon[level];
+```
+
+### Non-quadratic constraint
+
+If Circom reports:
+
+```text
+error[T3001]: Non quadratic constraints are not allowed!
+```
+
+rewrite the expression so each constraint has at most one multiplication of
+signals. The Merkle circuit uses this form:
+
+```circom
+poseidon[i].inputs[0] <== hashes[i] + pathIndices[i] * (pathElements[i] - hashes[i]);
+poseidon[i].inputs[1] <== pathElements[i] + pathIndices[i] * (hashes[i] - pathElements[i]);
+```
+
+### Witness input array type mismatch
+
+If witness generation reports:
+
+```text
+Error: Types are not the same in the key pathElements
+```
+
+make all values in that JSON array the same type. The current
+`generateInput.js` emits field values as strings:
+
+```json
+"pathElements": ["6", "...", "0"]
+```
+
 ## Privacy Summary
 
 | Artifact | Keep private? | Reason |
@@ -717,4 +1057,3 @@ Think of Circom as writing equations, not a normal program. The witness is one
 complete answer sheet for those equations. The proof is a cryptographic receipt
 that says the prover has a valid answer sheet, without revealing the private
 answers.
-
